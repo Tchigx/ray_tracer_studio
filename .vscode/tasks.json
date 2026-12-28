@@ -42,6 +42,34 @@
         "isDefault": true
       },
       "problemMatcher": []
+    },
+    {
+      "label": "Configure release",
+      "type": "process",
+      "command": "cmake",
+      "args": [
+        "--preset",
+        "release"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "Build release",
+      "type": "process",
+      "command": "cmake",
+      "args": [
+        "--build",
+        "--preset",
+        "release"
+      ],
+      "dependsOn": "Configure release",
+      "problemMatcher": {
+        "base": "$gcc",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ]
+      }
     }
   ]
 }

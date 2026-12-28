@@ -7,10 +7,7 @@
 #include <string>
 #include <vector>
 
-// Each channel goes from 0 (none) to 1 (full).
-struct Color {
-    float r = 0, g = 0, b = 0;
-};
+#include "color.h"
 
 // A grid of colours that can be saved as a .bmp file. (0, 0) is the top left pixel.
 class Image {
@@ -19,6 +16,10 @@ public:
         : width_(width), height_(height), pixels_(static_cast<std::size_t>(width) * height) {}
 
     void set(int x, int y, const Color& color) { pixels_[index(x, y)] = color; }
+
+    const Color& at(int x, int y) const { return pixels_[index(x, y)]; }
+    int width() const { return width_; }
+    int height() const { return height_; }
 
     // Returns false if the file could not be written.
     bool save(const std::string& path) const {

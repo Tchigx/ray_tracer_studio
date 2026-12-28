@@ -1,65 +1,122 @@
+// Draws a picture of a Roblox place on the CPU.
+
+#include <cstdio>
+#include <exception>
 #include <iostream>
-#include <cmath>
-#include "vec3.h"
-#include "image.h"
-#include <algorithm>
-// Returns how far along the ray the ball is, or -1 for a miss.
-float hitBall(Vec3 origin, Vec3 direction, Vec3 center, float radius) {
-    Vec3 oc = origin - center;
-    float a = dot(direction, direction);
-    float b = 2.0f * dot(oc, direction);
-    float c = dot(oc, oc) - radius * radius;
-    float discriminant = b * b - 4 * a * c;
-    if (discriminant < 0) {
-        return -1.0f;
+#include <stdexcept>
+#include <string>
+#include <thread>
+
+#include "place_file.h"
+#include "renderer.h"
+
+namespace {
+
+const char* const help = R"(Usage: raytracer [place.rbxlx] [options]
+
+  --out FILE      where to save the picture (default picture.bmp)
+  --size WxH      picture size (default 1280x720)
+  --grid N        N x N rays per pixel, for smoother edges (default 3)
+  --bounces N     how many reflections to follow (default 4)
+  --threads N     CPU threads to use (default all)
+  --city N        draw a made-up city of about N parts instead of a place
+  --bench         time each speed-up instead of saving a picture
+)";
+
+struct Options {
+    std::string place = "scenes/demo.rbxlx";
+    std::string out = "picture.bmp";
+    RenderSettings render;
+    int city = 0;
+    bool bench = false;
+    bool help = false;
+};
+
+int wholeNumber(const std::string& option, const std::string& text, int low, int high) {
+    std::size_t used = 0;
+    int value = 0;
+    try {
+        value = std::stoi(text, &used);
+    } catch (const std::exception&) {
+        used = 0;
     }
-    return (-b - std::sqrt(discriminant)) / (2.0f * a);
+    if (used == 0 || used != text.size() || value < low || value > high) {
+        throw std::runtime_error(option + " needs a whole number from " + std::to_string(low) + " to " + std::to_string(high));
+    }
+    return value;
 }
-int main() {
-    const int width = 640;
-    const int height = 360;
-    Image image(width, height);
 
-    for (int y = 0; y < height; y++) {
-        for (int x = 0; x < width; x++) {
-            // For now every pixel is sky, going from blue at the top to white at the bottom.
-            // Next: send a ray through this pixel and use the colour of whatever it hits.
-            const float down = static_cast<float>(y) / (height - 1);
-            const Color sky{0.35f + 0.65f * down, 0.6f + 0.4f * down, 1.0f};
-            const Color red{1.0f, 0.0f, 0.0f};
-            const Vec3 eye{0, 0, 0};
-            const Vec3 center{0, 0, -3};   // in front of the camera; -Z is forward, like in Roblox
-const float radius = 0.5;
-            const float px = (x - width / 2) / (height / 2.0f);
-            const float py = (height / 2 - y) / (height / 2.0f);
-            const Vec3 direction{px, py, -2};
-            const float t = hitBall(eye, direction, center, radius);
-            const Vec3 sun = normalize(Vec3{-1, 1.5f, 1});           // points towards the sun
-            const float floorT = (-1 - eye.y) / direction.y;         // where the ray reaches y = -1
-            if (t>0){
-               const Vec3 n = eye + direction * t - center;   // which way the surface faces
-              float facing = dot(normalize(n), sun);
-              facing = std::max(facing, 0.0f);
-              const float light = 0.2f + 0.8f * facing;
-              image.set(x, y, Color{red.r * light, red.g * light, red.b * light});
-            } else if (floorT > 0) {
-                const Vec3 point = eye + direction * floorT;   // the spot on the floor
-                float light = 1.0f;
-                if (hitBall(point, sun, center, radius) > 0) {      // is the ball between here and the sun?
-                    light = 0.3f;
-                }
-                const Color green{0.35f, 0.75f, 0.3f};
-                image.set(x, y, Color{green.r * light, green.g * light, green.b * light});
-            } else {
-                image.set(x,y,sky);
-            }
-        }
+Options readOptions(int argc, char** argv) {
+    Options options;
+    for (int i = 1; i < argc; i++) {
+        const std::string name = argv[i];
+        const auto value = [&]() -> std::string {
+            if (i + 1 >= argc) throw std::runtime_error(name + " needs a value after it");
+            return argv[++i];
+        };
+        if (name == "--help" || name == "-h") options.help = true;
+        else if (name == "--bench") options.bench = true;
+        else if (name == "--out") options.out = value();
+        else if (name == "--grid") options.render.grid = wholeNumber(name, value(), 1, 16);
+        else if (name == "--bounces") options.render.bounces = wholeNumber(name, value(), 0, 32);
+        else if (name == "--threads") options.render.threads = wholeNumber(name, value(), 1, 256);
+        else if (name == "--city") options.city = wholeNumber(name, value(), 1, 1000000);
+        else if (name == "--size") {
+            const std::string size = value();
+            const std::size_t x = size.find('x');
+            if (x == std::string::npos) throw std::runtime_error("--size needs a value like 1280x720");
+            options.render.width = wholeNumber(name, size.substr(0, x), 1, 16384);
+            options.render.height = wholeNumber(name, size.substr(x + 1), 1, 16384);
+        } else if (name.rfind("--", 0) == 0) throw std::runtime_error("Unknown option " + name + ". Try --help");
+        else options.place = name;
     }
+    return options;
+}
 
-    if (!image.save("picture.bmp")) {
-        std::cerr << "Could not write picture.bmp\n";
+void benchmark(const Bvh& bvh, const Scene& scene, RenderSettings settings) {
+    const int all = static_cast<int>(std::thread::hardware_concurrency());
+    const struct { const char* label; bool bvh; int threads; } runs[] = {
+        {"every part, 1 thread", false, 1}, {"BVH, 1 thread", true, 1}, {"BVH, all threads", true, all}};
+    std::printf("%zu parts, %dx%d, %d ray(s) per pixel, %d CPU threads\n", bvh.parts().size(), settings.width,
+                settings.height, settings.grid * settings.grid, all);
+    double first = 0;
+    for (const auto& run : runs) {
+        settings.useBvh = run.bvh;
+        settings.threads = run.threads;
+        RenderStats stats;
+        render(bvh, scene.camera, scene.sun, settings, &stats);
+        if (first == 0) first = stats.seconds;
+        std::printf("  %-22s %9.1f ms  %7.2f million rays/s  %7.1fx\n", run.label, stats.seconds * 1000,
+                    static_cast<double>(stats.rays) / stats.seconds / 1e6, first / stats.seconds);
+        std::fflush(stdout);
+    }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    try {
+        const Options options = readOptions(argc, argv);
+        if (options.help) {
+            std::cout << help;
+            return 0;
+        }
+        const PlaceFile place = options.city > 0 ? PlaceFile{makeCity(options.city), 0} : loadPlaceFile(options.place);
+        if (place.skipped > 0) std::cout << "Skipped " << place.skipped << " parts of a kind this can't draw yet\n";
+        const Bvh bvh(place.scene.parts);
+
+        if (options.bench) {
+            benchmark(bvh, place.scene, options.render);
+            return 0;
+        }
+        RenderStats stats;
+        const Image image = render(bvh, place.scene.camera, place.scene.sun, options.render, &stats);
+        if (!image.save(options.out)) throw std::runtime_error("Could not write " + options.out);
+        std::cout << "Drew " << bvh.parts().size() << " parts in " << static_cast<int>(stats.seconds * 1000)
+                  << " ms and saved " << options.out << "\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << "\n";
         return 1;
     }
-    std::cout << "Saved picture.bmp\n";
-    return 0;
 }

@@ -2,14 +2,32 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Ray tracer",
+      "name": "Draw a picture (CPU)",
       "type": "cppdbg",
       "request": "launch",
       "program": "${env:LOCALAPPDATA}/StudioRayTracer/debug/raytracer.exe",
       "cwd": "${workspaceFolder}",
       "MIMode": "gdb",
       "miDebuggerPath": "${env:LOCALAPPDATA}/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin/gdb.exe",
-      "preLaunchTask": "Build"
+      "preLaunchTask": "Build",
+      "args": [
+        "scenes/demo.rbxlx",
+        "--grid",
+        "1"
+      ]
+    },
+    {
+      "name": "Fly around (graphics card)",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${env:LOCALAPPDATA}/StudioRayTracer/release/viewer.exe",
+      "cwd": "${workspaceFolder}",
+      "MIMode": "gdb",
+      "miDebuggerPath": "${env:LOCALAPPDATA}/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin/gdb.exe",
+      "preLaunchTask": "Build release",
+      "args": [
+        "scenes/demo.rbxlx"
+      ]
     }
   ]
 }
